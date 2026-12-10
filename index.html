@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>力のつり合い グラグラゲーム</title>
+<style>
+  body {
+    font-family: sans-serif;
+    max-width: 850px;
+    margin: 20px auto;
+    padding: 0 12px;
+    color: #222;
+  }
+  canvas {
+    width: 100%;
+    border: 1px solid #999;
+    background: #f5f9ff;
+    cursor: crosshair;
+    touch-action: manipulation;
+  }
+  button {
+    padding: 8px 16px;
+    font-size: 16px;
+  }
+  #info, #message {
+    line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+
+<h1>力のつり合い グラグラゲーム</h1>
+<p>
+  台をクリックしておもりを置こう！<br>
+  全体の重心が支えの幅から外れると、台が倒れます。
+</p>
+
+<div id="info"></div>
+<canvas id="game" width="800" height="400"></canvas>
+<p id="message"></p>
+<button id="reset">もう一度</button>
+
+<p>
+  台の長さ：2.0 m／台の質量：2.0 kg／
+  支えの幅：0.24 m／重力加速度：10 N/kg
+</p>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const info = document.getElementById("info");
+const message = document.getElementById("message");
+
+const centerX = 400;
+const boardY = 280;
+const scale = 300;       // 1 m = 300 px
+const boardMass = 2.0;   // kg
+const halfSupport = 0.12; // m
+const gravity = 10;      // N/kg
+const goal = 10;
+
+let pieces;
+let nextMass;
+let ended;
+
+function randomMass() {
+  const masses = [0.5, 1.0, 1.5];
+  return masses[Math.floor(Math.random() * masses.length)];
+}
+
+function reset() {
+  pieces = [];
+  nextMass = randomMass();
+  ended = false;
+  message.textContent = "台をクリックして、最初のおもりを置こう！";
+  draw();
+}
+
+function calculate() {
+  const totalMass = boardMass + pieces.reduce((sum, p) => sum + p.mass, 0);
+
+  // 台の重心は中央なので、台の重力のモーメントはゼロ
+  const torque = pieces.reduce(
+    (sum, p) => sum + p.mass * gravity * p.x,
+    0
+  );
+
+  // 全体の重心の水平位置
+  const centerOfMass = torque / (totalMass * gravity);
+
+  return { totalMass, torque, centerOfMass };
+}
+
+function draw() {
+  const { totalMass, torque, centerOfMass } = calculate();
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // 地面
+  ctx.fillStyle = "#d9e8d4";
+  ctx.fillRect(0, 340, 800, 60);
+
+  // 支え
+  const supportWidth = halfSupport * 2 * scale;
+  ctx.fillStyle = "#777";
+  ctx.fillRect(centerX - supportWidth / 2, boardY + 16, supportWidth, 44);
+
+  // 台
+  ctx.fillStyle = "#a86c3b";
+  ctx.fillRect(centerX - scale, boardY, 2 * scale, 16);
+
+  // 台の中央線
+  ctx.strokeStyle = "#fff";
+  ctx.beginPath();
+  ctx.moveTo(centerX, boardY);
+  ctx.lineTo(centerX, boardY + 16);
+  ctx.stroke();
+
+  // おもり
+  pieces.forEach(p => {
+    const px = centerX + p.x * scale;
+    ctx.fillStyle = "#377dcc";
+    ctx.fillRect(px - 20, p.y, 40, 30);
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.font = "13px sans-serif";
+    ctx.fillText(p.mass.toFixed(1), px, p.y + 20);
+  });
+
+  // 全体の重心を示す矢印
+  const comX = centerX + centerOfMass * scale;
+  ctx.fillStyle = "#d22";
+  ctx.beginPath();
+  ctx.moveTo(comX, 315);
+  ctx.lineTo(comX - 7, 328);
+  ctx.lineTo(comX + 7, 328);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#333";
+  ctx.textAlign = "left";
+  ctx.font = "14px sans-serif";
+  ctx.fillText("赤い矢印：全体の重心の位置", 15, 30);
+
+  const direction = torque >= 0 ? "右回り" : "左回り";
+  info.innerHTML =
+    `置いたおもり：${pieces.length} / ${goal} 個<br>` +
+    `次のおもり：<strong>${nextMass.toFixed(1)} kg</strong><br>` +
+    `重力のモーメント：${direction} ${Math.abs(torque).toFixed(1)} N・m<br>` +
+    `全体の重心：中央から ${centerOfMass.toFixed(3)} m` +
+    `（右を正）<br>` +
+    `全体の重力：${(totalMass * gravity).toFixed(1)} N`;
+}
+
+canvas.addEventListener("click", event => {
+  if (ended) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const mouseX = (event.clientX - rect.left) * canvas.width / rect.width;
+
+  // 台の端からはみ出さない範囲に置く
+  const px = Math.max(centerX - scale + 20,
+             Math.min(centerX + scale - 20, mouseX));
+  const x = (px - centerX) / scale;
+
+  // 重なるおもりがあれば、その上に置く
+  let y = boardY - 30;
+  pieces.forEach(p => {
+    const otherX = centerX + p.x * scale;
+    if (Math.abs(px - otherX) < 40) {
+      y = Math.min(y, p.y - 30);
+    }
+  });
+
+  pieces.push({ x, y, mass: nextMass });
+  nextMass = randomMass();
+
+  const { centerOfMass } = calculate();
+
+  if (Math.abs(centerOfMass) > halfSupport) {
+    ended = true;
+    message.textContent =
+      "倒れた！ 全体の重心が支えの幅から外れました。「もう一度」で再挑戦！";
+  } else if (pieces.length >= goal) {
+    ended = true;
+    message.textContent =
+      "クリア！ 10個のおもりを、つり合いを保って置けました！";
+  } else {
+    message.textContent =
+      "セーフ！ 次のおもりをどこに置くか考えよう。";
+  }
+
+  draw();
+});
+
+document.getElementById("reset").addEventListener("click", reset);
+reset();
+</script>
+</body>
+</html>
